@@ -171,64 +171,57 @@ class Agent {
 	    $messages[] = $this->loop->userMessage($this->request($last));
 	    $round = 1;
 	}
-	for(; ; $round++) {
-	    if ($this->stopAsked()) {
-		$this->addText('_(Stopped.)_');
-		break;
-	    }
-	    if ($round > 1 && $this->loop->spent()) {
-		$this->addText('_(Stopped before finishing: ' . ($this->loop->rates !== null ? 'the credits reserved for this request are used up' : 'the monthly budget of the Assistant is spent') . '.)_');
-		break;
-	    }
-	    if ($round > self::MAX_ROUNDS)
-		throw new \ErrorException('the chat did not finish in ' . self::MAX_ROUNDS . ' steps: ask for a smaller part of it');
-	    $turn = $this->loop->turn($messages, $this->tools->forModel($this->mode), $system);
-	    if ($turn['text'] !== '')
-		$this->addText($turn['text']);
-	    if ($turn['stop'] === 'cut' && !$turn['calls'])
-		throw new \ErrorException('the answer was cut off: ask for a smaller part of it');
-	    if ($turn['stop'] === 'pause')
-		continue;
-	    if (!$turn['calls'])
-		break;
-	    $results = [];
-	    $asked = [];
-	    foreach($turn['calls'] as [ $id, $name, $args ]) {
-		$t = $this->tools->tools[$name] ?? null;
-		$p = $this->addPart([ 'type' => 'tool', 'id' => (string)$id, 'tool' => (string)$name, 'title' => (string)($t['title'] ?? $name), 'kind' => (string)($t['kind'] ?? ''),
-		    'writes' => !empty($t['writes']), 'args' => self::shownArgs($args), 'status' => 'running' ]);
-		if (!is_array($args)) {
-		    $results[] = $this->ended($p, $id, 'the arguments are not a JSON object: send them again', true);
-		} elseif (!$t) {
-		    $results[] = $this->ended($p, $id, "unknown tool `{$name}`", true);
-		} elseif ($this->mode === 'ask' && $t['writes']) {
-		    $results[] = $this->ended($p, $id, 'this changes something: not available in Ask mode (the person can switch to Agent)', true);
-		} elseif ($t['writes'] && $this->asks()) {
-		    $this->msg['parts'][$p]['status'] = 'asked';
-		    $asked[] = [ 'index' => count($results), 'id' => (string)$id, 'tool' => (string)$name, 'args' => $args, 'part' => $p ];
-		    $results[] = null;
-		} else {
-		    $results[] = $this->execute($p, $id, $name, $args);
+	$run = $this->loop->run($messages, $this->tools->forModel($this->mode), $system, [
+	    'round' => $round, 'rounds' => self::MAX_ROUNDS, 'who' => 'the chat',
+	    'stop' => fn() => $this->stopAsked(),
+	    'text' => fn($text) => $this->addText($text),
+	    //each call: run, refused, or waiting for the person (then the model's conversation is saved: the job ends, the person's decision queues it again)
+	    'calls' => function($calls, $messages, $round) {
+		$results = [];
+		$asked = [];
+		foreach($calls as [ $id, $name, $args ]) {
+		    $t = $this->tools->tools[$name] ?? null;
+		    $p = $this->addPart([ 'type' => 'tool', 'id' => (string)$id, 'tool' => (string)$name, 'title' => (string)($t['title'] ?? $name), 'kind' => (string)($t['kind'] ?? ''),
+			'writes' => !empty($t['writes']), 'args' => self::shownArgs($args), 'status' => 'running' ]);
+		    if (!is_array($args)) {
+			$results[] = $this->ended($p, $id, 'the arguments are not a JSON object: send them again', true);
+		    } elseif (!$t) {
+			$results[] = $this->ended($p, $id, "unknown tool `{$name}`", true);
+		    } elseif ($this->mode === 'ask' && $t['writes']) {
+			$results[] = $this->ended($p, $id, 'this changes something: not available in Ask mode (the person can switch to Agent)', true);
+		    } elseif ($t['writes'] && $this->asks()) {
+			$this->msg['parts'][$p]['status'] = 'asked';
+			$asked[] = [ 'index' => count($results), 'id' => (string)$id, 'tool' => (string)$name, 'args' => $args, 'part' => $p ];
+			$results[] = null;
+		    } else {
+			$results[] = $this->execute($p, $id, $name, $args);
+		    }
+		    $this->save(true);
+		    if ($this->stopAsked())
+			break;
 		}
-		$this->save(true);
-		if ($this->stopAsked())
-		    break;
-	    }
-	    //stopped among the calls: the others are not run
-	    foreach($turn['calls'] as $i => [ $id ])
-		if (!array_key_exists($i, $results))
-		    $results[$i] = [ (string)$id, 'not run: the person stopped the chat', true, [] ];
-	    if ($asked) {
-		$json = \util\JSON::encode($messages, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-		if (strlen($json) > self::MAX_PENDING)
-		    throw new \ErrorException('this request has grown too large to wait for your decision: ask for a smaller part of it');
-		$this->conv['pending'] = [ 'msg' => $this->msg['id'], 'messages' => $json, 'round' => $round, 'results' => $results, 'asked' => $asked, 'mode' => $this->mode,
-		    'mark' => $this->mark, 'tainted' => $this->tainted, 'decisions' => (object)[] ];
-		ProjectConversation::replace($this->conv, $this->msg, [ 'state' => 'waiting', 'pending' => $this->conv['pending'], 'integrations' => (object)$this->tools->inUse() ]);
-		return;
-	    }
-	    $this->loop->addResults($messages, $results);
-	}
+		//stopped among the calls: the others are not run
+		foreach($calls as $i => [ $id ])
+		    if (!array_key_exists($i, $results))
+			$results[$i] = [ (string)$id, 'not run: the person stopped the chat', true, [] ];
+		if ($asked) {
+		    $json = \util\JSON::encode($messages, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+		    if (strlen($json) > self::MAX_PENDING)
+			throw new \ErrorException('this request has grown too large to wait for your decision: ask for a smaller part of it');
+		    $this->conv['pending'] = [ 'msg' => $this->msg['id'], 'messages' => $json, 'round' => $round, 'results' => $results, 'asked' => $asked, 'mode' => $this->mode,
+			'mark' => $this->mark, 'tainted' => $this->tainted, 'decisions' => (object)[] ];
+		    ProjectConversation::replace($this->conv, $this->msg, [ 'state' => 'waiting', 'pending' => $this->conv['pending'], 'integrations' => (object)$this->tools->inUse() ]);
+		    return null;
+		}
+		return $results;
+	    },
+	]);
+	if ($run['end'] === 'waiting')
+	    return;
+	if ($run['end'] === 'stopped')
+	    $this->addText('_(Stopped.)_');
+	elseif ($run['end'] === 'spent')
+	    $this->addText("_(Stopped before finishing: {$run['why']}.)_");
 	$this->finish();
     }
 
