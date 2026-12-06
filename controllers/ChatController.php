@@ -3,7 +3,7 @@
 /*
     the project chat of the current project (sidebar: Chat), for its members: their own conversations only (plugins\ProjectChat\models\ProjectConversation); the answers are
     util\Agent's (a daemon job per message, as the person). /ProjectChat/chat/<action>:
-	index        GET ?conversation=   the page: the person's conversations on the left, the conversation (the plugin's js/projectchat.js, served by script)
+	index        GET ?conversation=   the page: the person's conversations on the left, the conversation (the plugin's js/projectchat.js: Plugin, AssetController)
 	view         GET ?conversation=   a conversation as the page shows it (also polled; projectchat::changed says when)
 	send         POST { conversation (none: a new one), message, mode: ask | agent, context: [ { kind, id, label } ] }
 	decide       POST { conversation, decisions: { call id: run | skip } }   the calls waiting for the person
@@ -13,7 +13,6 @@
 	save_table   POST { conversation, message, part, name }   a result's table saved as a new data table of the project
 	remove       POST { conversation }
 	mentions     GET ?q=   the @-mention picker (util\Mentions::search)
-	script       GET   the page's script
     The Assistant's settings of the account are the chat's: no chat without a provider and model (Assistant settings).
 */
 
@@ -162,19 +161,6 @@ class ChatController extends \sys\SignedInController {
 
     public function mentions($req, $resp) {
 	$resp->sendJSON([ 'ok' => true, 'items' => \plugins\ProjectChat\util\Mentions::search($this->project, mb_substr((string)($req->query['q'] ?? ''), 0, 100)) ]);
-    }
-
-    public function script($req, $resp) {
-	$file = dirname(__DIR__) . '/js/projectchat.js';
-	$etag = '"' . md5_file($file) . '"';
-	$resp->addHeader('Content-Type', 'application/javascript; charset=utf-8');
-	$resp->addHeader('Cache-Control', 'private, max-age=86400');
-	$resp->addHeader('ETag', $etag);
-	if (trim((string)($req->headers['if-none-match'] ?? '')) === $etag)
-	    $resp->status = 304;
-	else
-	    $resp->write(file_get_contents($file), true);
-	\V::app()->end();
     }
 
     // ------------------------------------------------------------------------------------

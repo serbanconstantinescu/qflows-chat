@@ -13,7 +13,7 @@
       util/Tools                   the tools of a request; util/ChatStep: what util\agent\Tools takes for an AI step
       util/Drafts                  the workflow changes: read first, checkpoints, diff, revert
       util/Mentions                the @-mentions; util/Tables: a result saved as a data table
-      js/projectchat.js            the page's script (served by ChatController::script)
+      js/projectchat.js            the page's script: registered on every page here (pages reached by pjax get no script files), served by controllers/AssetController
     this plugin's checks in the core's check suite (commands\CheckCommand, hook check:suites: projectchat; checks.php)
 */
 
@@ -26,6 +26,10 @@ class Plugin {
 		'class' => __NAMESPACE__ . '\\models\\ProjectConversation',
 	    ],
 	]);
+
+	//the page's script on every page, as the core's (layouts/_scripts.php): the chat page reached by pjax only starts it
+	if (\V::app()->config('app.mode') == 'web')
+	    \V::app()->cs->addPageScriptFile(\V::app()->createUrl('/ProjectChat/asset/script') . '?' . @filemtime(__DIR__ . '/js/projectchat.js'));
 
 	//the conversations go with their project or their person
 	\V::app()->hooks->addHook('model:after-delete', [ models\ProjectConversation::class, 'afterModelDelete' ]);

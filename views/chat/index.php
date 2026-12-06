@@ -14,12 +14,9 @@ foreach($conversations as $c)
     ];
 $newUrl = \V::app()->createUrl('/ProjectChat/chat/index');
 $settingsUrl = \V::app()->createUrl('/assistant/settings');
-$scriptUrl = \V::app()->createUrl('/ProjectChat/chat/script') . '?' . @filemtime(dirname(__DIR__, 2) . '/js/projectchat.js');
-//the script loaded once (a page reached by pjax gets its inline scripts only), then started
+//the page's script (js/projectchat.js, registered on every page by Plugin) started
 if ($ready)
-    \V::app()->cs->addPageScript(\util\VString::insert('(function(o) { const go = () => ProjectChat.start(o); if (window.ProjectChat) { go(); return; } '
-	. 'const s = document.createElement("script"); s.src = {:src}; s.onload = go; document.head.appendChild(s); })({:options});', [
-	'src' => \util\JSON::encode($scriptUrl),
+    \V::app()->cs->addPageScript(\util\VString::insert('ProjectChat.start({:options});', [
 	'options' => \util\JSON::encode([
 	    'root' => 'project-chat',
 	    'list' => 'project-chat-list',
